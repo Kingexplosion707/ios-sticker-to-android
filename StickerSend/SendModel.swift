@@ -1,0 +1,175 @@
+import Foundation
+import Network
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct Peer: Identifiable, Hashable {
+    let id: String          // Bonjour service name, e.g. "OpenStickers on Pixel 9"
+    let endpoint: NWEndpoint
+}
+
+struct SentSticker: Identifiable {
+    enum State: Equatable {
+        case sending
+        case added
+        case duplicate
+        case failed(String)
+    }
+
+    let id = UUID()
+    let data: Data
+    let preview: UIImage?
+    let label: String
+    var state: State
+}
+
+@MainActor
+final class SendModel: ObservableObject {
+    @Published var peers: [Peer] = []
+    @Published var selectedPeerID: String?
+    @Published var manualAddress: String = UserDefaults.standard.string(forKey: "manualAddress") ?? "" {
+        didSet { UserDefaults.standard.set(manualAddress, forKey: "manualAddress") }
+    }
+    @Published var items: [SentSticker] = []
+    @Published var notice: String?
+
+    private var browser: NWBrowser?
+
+    var addedCount: Int { items.filter { $0.state == .added }.count }
+
+    // MARK: - Finding the Android phone
+
+    func startBrowsing() {
+        guard browser == nil else { return }
+        let browser = NWBrowser(for: .bonjour(type: "_openstickers._tcp", domain: nil), using: .tcp)
+        browser.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor in
+                switch state {
+                case .waiting:
+                    self?.notice = "Allow Local Network for StickerSend in Settings › Privacy & Security."
+                case .failed(let error):
+                    self?.notice = error.localizedDescription
+                case .ready:
+                    self?.notice = nil
+                default:
+                    break
+                }
+            }
+        }
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            let found: [Peer] = results.compactMap { result -> Peer? in
+                if case let .service(name, _, _, _) = result.endpoint {
+                    return Peer(id: name, endpoint: result.endpoint)
+                }
+                return nil
+            }
+            .sorted { $0.id < $1.id }
+            Task { @MainActor in self?.updatePeers(found) }
+        }
+        browser.start(queue: .main)
+        self.browser = browser
+    }
+
+    private func updatePeers(_ found: [Peer]) {
+        peers = found
+        if let selected = selectedPeerID, found.contains(where: { $0.id == selected }) { return }
+        selectedPeerID = found.first?.id
+    }
+
+    var manualEndpoint: NWEndpoint? {
+        var text = manualAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["http://", "https://"] where text.lowercased().hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count))
+        }
+        if let slash = text.firstIndex(of: "/") {
+            text = String(text[..<slash])
+        }
+        let parts = text.split(separator: ":")
+        guard parts.count == 2, !parts[0].isEmpty,
+              let number = UInt16(parts[1]), let port = NWEndpoint.Port(rawValue: number)
+        else { return nil }
+        return .hostPort(host: NWEndpoint.Host(String(parts[0])), port: port)
+    }
+
+    var target: NWEndpoint? {
+        if let id = selectedPeerID, let peer = peers.first(where: { $0.id == id }) {
+            return peer.endpoint
+        }
+        return manualEndpoint
+    }
+
+    var targetName: String? {
+        if let id = selectedPeerID, peers.contains(where: { $0.id == id }) { return id }
+        return manualEndpoint == nil ? nil : manualAddress
+    }
+
+    // MARK: - Sending
+
+    func send(_ data: Data, preview: UIImage?, label: String = "") {
+        let item = SentSticker(data: data, preview: preview, label: label, state: .sending)
+        items.insert(item, at: 0)
+        deliver(item.id, data)
+    }
+
+    func resend(_ item: SentSticker) {
+        guard case .failed = item.state else { return }
+        update(item.id, .sending)
+        deliver(item.id, item.data)
+    }
+
+    private func deliver(_ id: UUID, _ data: Data) {
+        guard let target = target else {
+            update(id, .failed("Android phone not found yet"))
+            return
+        }
+        RawPost.send(data, to: target) { [weak self] result in
+            Task { @MainActor in
+                switch result {
+                case .success(let reply):
+                    self?.update(id, reply.added > 0 ? .added : (reply.ok ? .duplicate : .failed("Not accepted")))
+                case .failure(let error):
+                    self?.update(id, .failed(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    private func update(_ id: UUID, _ state: SentSticker.State) {
+        if let index = items.firstIndex(where: { $0.id == id }) {
+            items[index].state = state
+        }
+    }
+
+    // MARK: - Other ways in
+
+    /// Long-press a sticker in Messages → Copy, then tap Paste here.
+    func pasteFromClipboard() {
+        let preferred = ["public.heics", "public.heic", "com.compuserve.gif", "public.png",
+                         "org.webmproject.webp", "public.jpeg", "public.image"]
+        var any = false
+        for provider in UIPasteboard.general.itemProviders {
+            guard let type = preferred.first(where: { provider.hasItemConformingToTypeIdentifier($0) }) else { continue }
+            any = true
+            provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                guard let data = data else { return }
+                Task { @MainActor [weak self] in
+                    self?.send(data, preview: UIImage(data: data))
+                }
+            }
+        }
+        notice = any ? nil : "No sticker on the clipboard. Long-press one in Messages and tap Copy."
+    }
+
+    /// Images or zips (e.g. Apple's data export) from the Files app.
+    func importFiles(_ urls: [URL]) {
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else { continue }
+            let type = UTType(filenameExtension: url.pathExtension)
+            let isImage = type?.conforms(to: .image) ?? false
+            send(data, preview: isImage ? UIImage(data: data) : nil, label: url.pathExtension.uppercased())
+        }
+    }
+}
