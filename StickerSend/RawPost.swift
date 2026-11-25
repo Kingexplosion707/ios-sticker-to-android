@@ -30,17 +30,21 @@ final class RawPost {
     private let completion: (Result<Reply, Error>) -> Void
 
     static func send(_ body: Data, to endpoint: NWEndpoint, path: String = "/upload",
+                     headers: [String: String] = [:],
                      completion: @escaping (Result<Reply, Error>) -> Void) {
-        RawPost(body: body, endpoint: endpoint, path: path, completion: completion).start()
+        RawPost(body: body, endpoint: endpoint, path: path, headers: headers, completion: completion).start()
     }
 
-    private init(body: Data, endpoint: NWEndpoint, path: String,
+    private init(body: Data, endpoint: NWEndpoint, path: String, headers: [String: String],
                  completion: @escaping (Result<Reply, Error>) -> Void) {
         connection = NWConnection(to: endpoint, using: .tcp)
         var head = "POST \(path) HTTP/1.1\r\n"
         head += "Host: openstickers\r\n"
         head += "Content-Type: application/octet-stream\r\n"
         head += "Content-Length: \(body.count)\r\n"
+        for (name, value) in headers {
+            head += "\(name): \(value)\r\n"
+        }
         head += "Connection: close\r\n\r\n"
         var data = Data(head.utf8)
         data.append(body)

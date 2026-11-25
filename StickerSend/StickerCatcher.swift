@@ -7,13 +7,16 @@ import UIKit
 struct StickerCatcher: UIViewRepresentable {
     /// Change this value to put the cursor in the box and bring up the keyboard.
     var focusToken: Int
+    /// false: stickers arrive as image attachments (keeps live stickers animated).
+    /// true: iOS 18+ "adaptive image glyph" mode, a fallback if attachments don't come through.
+    var useGlyphs: Bool = false
     var onSticker: (Data, UIImage?) -> Void
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.allowsEditingTextAttributes = true
         if #available(iOS 18.0, *) {
-            view.supportsAdaptiveImageGlyph = true
+            view.supportsAdaptiveImageGlyph = useGlyphs
         }
         view.font = .systemFont(ofSize: 44)
         view.backgroundColor = .secondarySystemGroupedBackground

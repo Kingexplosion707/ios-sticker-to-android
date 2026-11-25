@@ -18,9 +18,11 @@ struct SentSticker: Identifiable {
     }
 
     let id = UUID()
-    let data: Data
-    let preview: UIImage?
-    let label: String
+    var body: Data
+    var headers: [String: String] = [:]
+    var preview: UIImage?
+    var label: String
+    var isAnimated = false
     var state: State
 }
 
@@ -107,23 +109,51 @@ final class SendModel: ObservableObject {
     // MARK: - Sending
 
     func send(_ data: Data, preview: UIImage?, label: String = "") {
-        let item = SentSticker(data: data, preview: preview, label: label, state: .sending)
+        let item = SentSticker(body: data, preview: preview, label: label, state: .sending)
         items.insert(item, at: 0)
-        deliver(item.id, data)
+        let id = item.id
+        // Decode / convert off the main thread (live stickers can be ~100 frames)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let prepared = StickerAnalyzer.prepare(data)
+            Task { @MainActor in self?.apply(prepared, to: id) }
+        }
+    }
+
+    private func apply(_ prepared: PreparedSticker, to id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        if prepared.sendsOriginalSeparately, let rendition = prepared.rendition {
+            // Apple original first, then the display copy; Android keeps both
+            var body = prepared.original
+            body.append(rendition)
+            items[index].body = body
+            items[index].headers = [
+                "X-Original-Length": String(prepared.original.count),
+                "X-Original-Type": prepared.originalType,
+            ]
+        } else if let rendition = prepared.rendition {
+            items[index].body = rendition
+        } else {
+            items[index].body = prepared.original
+        }
+        if let preview = prepared.preview { items[index].preview = preview }
+        if prepared.originalType != "bin" { items[index].label = prepared.label }
+        items[index].isAnimated = prepared.isAnimated
+        deliver(id)
     }
 
     func resend(_ item: SentSticker) {
         guard case .failed = item.state else { return }
         update(item.id, .sending)
-        deliver(item.id, item.data)
+        deliver(item.id)
     }
 
-    private func deliver(_ id: UUID, _ data: Data) {
+    private func deliver(_ id: UUID) {
+        guard let item = items.first(where: { $0.id == id }) else { return }
         guard let target = target else {
             update(id, .failed("Android phone not found yet"))
             return
         }
-        RawPost.send(data, to: target) { [weak self] result in
+        RawPost.send(item.body, to: target, headers: item.headers) { [weak self] result in
             Task { @MainActor in
                 switch result {
                 case .success(let reply):

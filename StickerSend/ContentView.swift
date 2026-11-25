@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var showFiles = false
     @State private var showManual = false
     @State private var focusToken = 0
+    @AppStorage("glyphMode") private var glyphMode = false
 
     var body: some View {
         NavigationStack {
@@ -98,9 +99,10 @@ struct ContentView: View {
             Text("Tap the box, switch to the emoji keyboard, open the Stickers tab and tap each sticker. Each one is sent as you tap.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            StickerCatcher(focusToken: focusToken) { data, preview in
+            StickerCatcher(focusToken: focusToken, useGlyphs: glyphMode) { data, preview in
                 model.send(data, preview: preview)
             }
+            .id(glyphMode)
             .frame(height: 150)
             .overlay(
                 RoundedRectangle(cornerRadius: 18)
@@ -112,6 +114,20 @@ struct ContentView: View {
     }
 
     private var actions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            actionButtons
+            Toggle(isOn: $glyphMode) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Compatibility mode").font(.subheadline)
+                    Text("Only turn on if tapping a sticker does nothing. Live stickers arrive as stills in this mode.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var actionButtons: some View {
         HStack(spacing: 10) {
             Button {
                 focusToken += 1
@@ -140,6 +156,11 @@ struct ContentView: View {
 
     private var sentGrid: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let newest = model.items.first, !newest.label.isEmpty {
+                Text("Last sticker: \(newest.label)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if case .failed(let message) = model.items.first?.state {
                 Text("\(message) Tap a ! tile to retry.")
                     .font(.footnote)
@@ -160,9 +181,7 @@ struct ContentView: View {
                 .fill(Color(.secondarySystemGroupedBackground))
             Group {
                 if let image = item.preview {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
+                    AnimatedImage(image: image)
                         .padding(6)
                 } else {
                     Text(item.label.isEmpty ? "FILE" : item.label)
@@ -176,6 +195,17 @@ struct ContentView: View {
                 .padding(4)
         }
         .aspectRatio(1, contentMode: .fit)
+        .overlay(alignment: .topLeading) {
+            if item.isAnimated {
+                Text("LIVE")
+                    .font(.system(size: 9, weight: .bold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.green, in: Capsule())
+                    .foregroundStyle(.white)
+                    .padding(4)
+            }
+        }
     }
 
     @ViewBuilder
