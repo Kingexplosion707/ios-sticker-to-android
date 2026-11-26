@@ -37,6 +37,7 @@ final class SendModel: ObservableObject {
     @Published var notice: String?
 
     private var browser: NWBrowser?
+    private let prepareQueue = DispatchQueue(label: "prepare", qos: .userInitiated)
 
     var addedCount: Int { items.filter { $0.state == .added }.count }
 
@@ -113,7 +114,7 @@ final class SendModel: ObservableObject {
         items.insert(item, at: 0)
         let id = item.id
         // Decode / convert off the main thread (live stickers can be ~100 frames)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        prepareQueue.async { [weak self] in
             let prepared = StickerAnalyzer.prepare(data)
             Task { @MainActor in self?.apply(prepared, to: id) }
         }
@@ -191,15 +192,47 @@ final class SendModel: ObservableObject {
         notice = any ? nil : "No sticker on the clipboard. Long-press one in Messages and tap Copy."
     }
 
-    /// Images or zips (e.g. Apple's data export) from the Files app.
+    /// Images or zips picked in the Files app, or whole folders (e.g. an unzipped Apple data export).
+    /// Folders are searched recursively for sticker files; each is converted here, so live stickers stay animated.
     func importFiles(_ urls: [URL]) {
+        var sent = 0
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { continue }
-            let type = UTType(filenameExtension: url.pathExtension)
-            let isImage = type?.conforms(to: .image) ?? false
-            send(data, preview: isImage ? UIImage(data: data) : nil, label: url.pathExtension.uppercased())
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                sent += sendFolder(url)
+            } else if let data = try? Data(contentsOf: url) {
+                let isImage = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
+                send(data, preview: isImage ? UIImage(data: data) : nil, label: url.pathExtension.uppercased())
+                sent += 1
+            }
         }
+        notice = sent == 0 ? "No sticker files found there. Pick the folder that holds the .heics / .heic files." : nil
+    }
+
+    private static let stickerExtensions: Set<String> = ["heics", "heic", "png", "gif", "webp", "apng"]
+
+    private func sendFolder(_ folder: URL) -> Int {
+        guard let walker = FileManager.default.enumerator(
+            at: folder,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var files: [URL] = []
+        for case let file as URL in walker {
+            guard Self.stickerExtensions.contains(file.pathExtension.lowercased()) else { continue }
+            let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values?.isRegularFile == true, (values?.fileSize ?? 0) < 20_000_000 else { continue }
+            files.append(file)
+        }
+        // Live stickers first, so the important ones land even if you stop early
+        files.sort { ($0.pathExtension.lowercased() == "heics" ? 0 : 1) < ($1.pathExtension.lowercased() == "heics" ? 0 : 1) }
+        for file in files {
+            if let data = try? Data(contentsOf: file) {
+                send(data, preview: nil, label: file.pathExtension.uppercased())
+            }
+        }
+        return files.count
     }
 }

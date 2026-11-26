@@ -6,7 +6,8 @@ struct ContentView: View {
     @State private var showFiles = false
     @State private var showManual = false
     @State private var focusToken = 0
-    @AppStorage("glyphMode") private var glyphMode = false
+    @AppStorage("glyphMode2") private var glyphMode = true
+    @State private var pickFolder = false
 
     var body: some View {
         NavigationStack {
@@ -38,7 +39,7 @@ struct ContentView: View {
                 }
             }
             .fileImporter(isPresented: $showFiles,
-                          allowedContentTypes: [.image, .zip],
+                          allowedContentTypes: pickFolder ? [.folder] : [.image, .zip],
                           allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result {
                     model.importFiles(urls)
@@ -116,10 +117,11 @@ struct ContentView: View {
     private var actions: some View {
         VStack(alignment: .leading, spacing: 10) {
             actionButtons
+            liveStickerTip
             Toggle(isOn: $glyphMode) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Compatibility mode").font(.subheadline)
-                    Text("Only turn on if tapping a sticker does nothing. Live stickers arrive as stills in this mode.")
+                    Text("Keyboard compatibility").font(.subheadline)
+                    Text("Keep on. Recent iOS only inserts keyboard stickers this way.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -128,7 +130,7 @@ struct ContentView: View {
     }
 
     private var actionButtons: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 focusToken += 1
             } label: {
@@ -144,12 +146,22 @@ struct ContentView: View {
             .buttonStyle(.bordered)
 
             Button {
+                pickFolder = false
                 showFiles = true
             } label: {
-                Label("Files", systemImage: "folder")
+                Label("Files", systemImage: "doc")
+            }
+            .buttonStyle(.bordered)
+
+            Button {
+                pickFolder = true
+                showFiles = true
+            } label: {
+                Label("Folder", systemImage: "folder")
             }
             .buttonStyle(.bordered)
         }
+        .controlSize(.small)
     }
 
     // MARK: - History
@@ -220,5 +232,18 @@ struct ContentView: View {
         case .failed:
             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
         }
+    }
+
+    private var liveStickerTip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Live (animated) stickers", systemImage: "sparkles")
+                .font(.subheadline.weight(.semibold))
+            Text("iOS hands the keyboard's stickers to other apps as stills only. To send them animated: request your data at privacy.apple.com (include Other data), unzip the download in the Files app, then tap Folder and pick it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
     }
 }
