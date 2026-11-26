@@ -100,8 +100,8 @@ struct ContentView: View {
             Text("Tap the box, switch to the emoji keyboard, open the Stickers tab and tap each sticker. Each one is sent as you tap.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            StickerCatcher(focusToken: focusToken, useGlyphs: glyphMode) { data, preview in
-                model.send(data, preview: preview)
+            StickerCatcher(focusToken: focusToken, useGlyphs: glyphMode) { data, preview, info in
+                model.send(data, preview: preview, source: info)
             }
             .id(glyphMode)
             .frame(height: 150)
@@ -182,6 +182,14 @@ struct ContentView: View {
                 ForEach(model.items) { item in
                     tile(item)
                         .onTapGesture { model.resend(item) }
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = item.info
+                            } label: {
+                                Label("Copy details", systemImage: "doc.on.doc")
+                            }
+                            Text(item.info)
+                        }
                 }
             }
         }
@@ -238,7 +246,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Label("Live (animated) stickers", systemImage: "sparkles")
                 .font(.subheadline.weight(.semibold))
-            Text("The keyboard only hands stickers to apps as stills. To send one animated, find it somewhere with a Share button (a sticker someone sent you in Messages, Photos or Files) and choose Share › Send to Android. It goes straight to OpenStickers.")
+            Text("Long-press a sent sticker for its details. The keyboard only hands stickers to apps as stills. To send one animated, find it somewhere with a Share button (a sticker someone sent you in Messages, Photos or Files) and choose Share › Send to Android. It goes straight to OpenStickers.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

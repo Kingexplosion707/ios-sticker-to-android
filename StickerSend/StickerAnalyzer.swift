@@ -137,4 +137,30 @@ enum StickerAnalyzer {
         CGImageDestinationAddImage(destination, image, nil)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
     }
+
+    /// Human-readable summary of what iOS handed over, for telling live and still stickers apart.
+    static func describe(_ data: Data) -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return "\(data.count / 1024) KB, not an image"
+        }
+        let uti = (CGImageSourceGetType(source) as String?) ?? "?"
+        let count = CGImageSourceGetCount(source)
+        var sizes: [String] = []
+        for i in 0..<min(count, 8) {
+            let p = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any]
+            let w = (p?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+            let h = (p?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+            sizes.append("\(w)x\(h)")
+        }
+        let file = (CGImageSourceCopyProperties(source, nil) as? [CFString: Any]) ?? [:]
+        let first = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]) ?? [:]
+        func keys(_ d: [CFString: Any]) -> String { d.keys.map { $0 as String }.sorted().joined(separator: ", ") }
+        var nested = ""
+        for key in [kCGImagePropertyHEICSDictionary, kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary] {
+            if let d = first[key] ?? file[key] { nested += "\n\(key): \(d)" }
+        }
+        let text = "\(data.count / 1024) KB · \(uti) · \(count) image(s): \(sizes.joined(separator: " "))"
+            + "\nfile: \(keys(file))\nimage 1: \(keys(first))" + nested
+        return String(text.prefix(900))
+    }
 }

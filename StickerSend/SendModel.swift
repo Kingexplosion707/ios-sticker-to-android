@@ -22,6 +22,7 @@ struct SentSticker: Identifiable {
     var headers: [String: String] = [:]
     var preview: UIImage?
     var label: String
+    var info = ""
     var isAnimated = false
     var state: State
 }
@@ -109,14 +110,22 @@ final class SendModel: ObservableObject {
 
     // MARK: - Sending
 
-    func send(_ data: Data, preview: UIImage?, label: String = "") {
-        let item = SentSticker(body: data, preview: preview, label: label, state: .sending)
+    func send(_ data: Data, preview: UIImage?, label: String = "", source: String = "") {
+        var item = SentSticker(body: data, preview: preview, label: label, state: .sending)
+        item.info = source
         items.insert(item, at: 0)
         let id = item.id
         // Decode / convert off the main thread (live stickers can be ~100 frames)
         prepareQueue.async { [weak self] in
             let prepared = StickerAnalyzer.prepare(data)
-            Task { @MainActor in self?.apply(prepared, to: id) }
+            let details = StickerAnalyzer.describe(data)
+            Task { @MainActor in
+                if let i = self?.items.firstIndex(where: { $0.id == id }) {
+                    let source = self?.items[i].info ?? ""
+                    self?.items[i].info = source.isEmpty ? details : source + "\n" + details
+                }
+                self?.apply(prepared, to: id)
+            }
         }
     }
 

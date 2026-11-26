@@ -10,7 +10,7 @@ struct StickerCatcher: UIViewRepresentable {
     /// false: stickers arrive as image attachments (keeps live stickers animated).
     /// true: iOS 18+ "adaptive image glyph" mode, a fallback if attachments don't come through.
     var useGlyphs: Bool = false
-    var onSticker: (Data, UIImage?) -> Void
+    var onSticker: (Data, UIImage?, String) -> Void
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -43,10 +43,10 @@ struct StickerCatcher: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        var onSticker: (Data, UIImage?) -> Void
+        var onSticker: (Data, UIImage?, String) -> Void
         var lastFocusToken: Int
 
-        init(onSticker: @escaping (Data, UIImage?) -> Void, focusToken: Int) {
+        init(onSticker: @escaping (Data, UIImage?, String) -> Void, focusToken: Int) {
             self.onSticker = onSticker
             self.lastFocusToken = focusToken
         }
@@ -57,23 +57,23 @@ struct StickerCatcher: UIViewRepresentable {
 
         func textViewDidChange(_ view: UITextView) {
             guard let text = view.attributedText, text.length > 0 else { return }
-            var found: [(Data, UIImage?)] = []
+            var found: [(Data, UIImage?, String)] = []
 
             text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, _, _ in
                 if #available(iOS 18.0, *), let glyph = attributes[.adaptiveImageGlyph] as? NSAdaptiveImageGlyph {
                     let data = glyph.imageContent
-                    found.append((data, UIImage(data: data)))
+                    found.append((data, UIImage(data: data), "glyph · \(glyph.contentDescription) · id \(glyph.contentIdentifier)"))
                     return
                 }
                 if let attachment = attributes[.attachment] as? NSTextAttachment,
                    let extracted = Coordinator.extract(attachment) {
-                    found.append(extracted)
+                    found.append((extracted.0, extracted.1, "attachment · \(attachment.fileType ?? "no type")"))
                 }
             }
 
             guard !found.isEmpty else { return }
-            for (data, preview) in found {
-                onSticker(data, preview)
+            for (data, preview, info) in found {
+                onSticker(data, preview, info)
             }
             view.attributedText = NSAttributedString()
             resetTyping(view)
