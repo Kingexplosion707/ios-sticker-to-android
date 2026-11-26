@@ -238,7 +238,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Label("Live (animated) stickers", systemImage: "sparkles")
                 .font(.subheadline.weight(.semibold))
-            Text("iOS hands the keyboard's stickers to other apps as stills only. To send them animated: request your data at privacy.apple.com (include Other data), unzip the download in the Files app, then tap Folder and pick it.")
+            Text("The keyboard only hands stickers to apps as stills. To send one animated, find it somewhere with a Share button (a sticker someone sent you in Messages, Photos or Files) and choose Share › Send to Android. It goes straight to OpenStickers.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
