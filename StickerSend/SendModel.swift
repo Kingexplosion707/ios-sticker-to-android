@@ -178,6 +178,8 @@ final class SendModel: ObservableObject {
     private func update(_ id: UUID, _ state: SentSticker.State) {
         if let index = items.firstIndex(where: { $0.id == id }) {
             items[index].state = state
+            // Only a failed sticker can be sent again; keeping the others would fill the memory in a big import
+            if state == .added || state == .duplicate { items[index].body = Data() }
         }
     }
 
@@ -238,7 +240,8 @@ final class SendModel: ObservableObject {
         // Live stickers first, so the important ones land even if you stop early
         files.sort { ($0.pathExtension.lowercased() == "heics" ? 0 : 1) < ($1.pathExtension.lowercased() == "heics" ? 0 : 1) }
         for file in files {
-            if let data = try? Data(contentsOf: file) {
+            // Mapped, not read: a whole export would not fit in memory
+            if let data = try? Data(contentsOf: file, options: .mappedIfSafe) {
                 send(data, preview: nil, label: file.pathExtension.uppercased())
             }
         }
